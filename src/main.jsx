@@ -1,16 +1,17 @@
-/**
- * OpenWedding Kiosk - Main Entrypoint
- */
 import React from 'react';
 import ReactDOM from 'react-dom/client';
 import App from './App.jsx';
-import { KioskProvider } from './context/KioskContext.jsx';
-import '../styles.css';
+import { AppProvider } from './app/AppContext.jsx';
+import './styles/tokens.css';
+import './styles/base.css';
+import './styles/login.css';
+import './styles/booth-v2.css';
+import './styles/studio.css';
 
 ReactDOM.createRoot(document.getElementById('root')).render(
   <React.StrictMode>
-    <KioskProvider>
+    <AppProvider>
       <App />
-    </KioskProvider>
-  </React.StrictMode>
+    </AppProvider>
+  </React.StrictMode>,
 );

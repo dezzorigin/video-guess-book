@@ -1,24 +1,24 @@
 # Cloudflare Pages — Security & Performance Headers
-# https://video-guess-book.pages.dev/
+# https://coloverate.my.id/
 
 /*
-  # Security Headers
   X-Content-Type-Options: nosniff
   X-XSS-Protection: 1; mode=block
   Referrer-Policy: strict-origin-when-cross-origin
   Permissions-Policy: camera=self, microphone=self, geolocation=(), payment=(), usb=()
-  Content-Security-Policy: default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com data:; img-src 'self' data: blob:; media-src 'self' blob:; connect-src 'self'; worker-src 'self'; manifest-src 'self'; object-src 'none'; frame-ancestors *;
-
-  # Performance Headers
+  Content-Security-Policy: default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; font-src 'self' data:; img-src 'self' data: blob:; media-src 'self' blob:; connect-src 'self'; worker-src 'self'; manifest-src 'self'; object-src 'none'; frame-ancestors 'self';
   Cache-Control: public, max-age=0, must-revalidate
 
 /assets/*
   Cache-Control: public, max-age=31536000, immutable
 
-/img/*
+/fonts/*
   Cache-Control: public, max-age=31536000, immutable
 
 /icons/*
+  Cache-Control: public, max-age=31536000, immutable
+
+/brand/*
   Cache-Control: public, max-age=31536000, immutable
 
 /*.webmanifest

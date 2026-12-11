@@ -1,14 +1,12 @@
-# OpenWedding — robots.txt
-# https://video-guess-book.pages.dev/
+# Coloverate — robots.txt
+# https://coloverate.my.id/
 
 User-agent: *
 Allow: /
+Disallow: /studio
+Disallow: /admin
 
-# Allow major AI crawlers (GEO — Generative Engine Optimization)
 User-agent: GPTBot
-Allow: /
-
-User-agent: ChatGPT-User
 Allow: /
 
 User-agent: Google-Extended
@@ -17,17 +15,7 @@ Allow: /
 User-agent: PerplexityBot
 Allow: /
 
-User-agent: Claude-Web
-Allow: /
-
 User-agent: anthropic-ai
 Allow: /
 
-User-agent: cohere-ai
-Allow: /
-
-User-agent: Bytespider
-Allow: /
-
-# Sitemap location
-Sitemap: https://video-guess-book.pages.dev/sitemap.xml
+Sitemap: https://coloverate.my.id/sitemap.xml

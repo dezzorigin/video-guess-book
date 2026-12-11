@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 120" width="120" height="120" fill="none">
+  <defs>
+    <linearGradient id="coloverateGold" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#D7BB83"/>
+      <stop offset="50%" stop-color="#CFA476"/>
+      <stop offset="100%" stop-color="#AB7C49"/>
+    </linearGradient>
+  </defs>
+  <rect x="6" y="6" width="108" height="108" rx="54" fill="#4E1414" stroke="url(#coloverateGold)" stroke-width="4"/>
+  <rect x="14" y="14" width="92" height="92" rx="46" fill="none" stroke="#D7BB83" stroke-opacity="0.45" stroke-width="1.5"/>
+  <path d="M77 41.5C72.2 36.2 65.5 33 57.5 33C42.3 33 31 44.6 31 60C31 75.4 42.3 87 57.5 87C65.8 87 72.7 83.6 77.4 78.1" stroke="#FFFCF3" stroke-width="6.5" stroke-linecap="round"/>
+  <circle cx="80" cy="60" r="8" fill="url(#coloverateGold)"/>
+  <circle cx="80" cy="60" r="3" fill="#4E1414"/>
+</svg>

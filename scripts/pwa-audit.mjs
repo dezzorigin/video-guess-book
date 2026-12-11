@@ -1,18 +1,11 @@
 #!/usr/bin/env node
 /**
- * PWA audit — memvalidasi hasil `npm run build` di dist/ tanpa browser.
- *
- * Memeriksa: manifest ter-parse & lengkap (nama, ikon 192+512, display
- * standalone), service worker hasil generateSW ada & membawa precache,
- * registerSW.js ada, ikon tersedia, dan index.html menautkan manifest.
- * Beda dari Lighthouse (dipakai repo PWA #3/#15): audit ini murni Node,
- * cepat, dan deterministik di CI — tanpa Chrome.
- *
- * Usage: npm run build && npm run pwa:audit
- * Exit 0 = lolos, 1 = ada yang gagal.
+ * Coloverate PWA & Brand Audit
+ * Validates dist/ manifest, service worker precache, SPA redirects, self-hosted fonts,
+ * zero external Google Fonts, and zero leftover legacy branding.
  */
-import { readFileSync, existsSync, statSync, readdirSync } from 'node:fs';
-import { join, dirname } from 'node:path';
+import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
+import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
@@ -31,16 +24,24 @@ function mustExist(rel) {
   return ok ? p : null;
 }
 
-// 1. index.html menautkan manifest + theme-color
+function walkFiles(dir, out = []) {
+  for (const entry of readdirSync(dir, { withFileTypes: true })) {
+    const full = join(dir, entry.name);
+    if (entry.isDirectory()) walkFiles(full, out);
+    else out.push(full);
+  }
+  return out;
+}
+
 const indexPath = mustExist('index.html');
 if (indexPath) {
   const html = readFileSync(indexPath, 'utf8');
   check(html.includes('rel="manifest"'), 'index.html menautkan manifest');
   check(html.includes('name="theme-color"'), 'index.html memuat theme-color');
+  check(html.includes('https://coloverate.my.id/'), 'index.html memuat URL kanonis coloverate.my.id');
   check(html.includes('id="root"'), 'index.html memuat #root React');
 }
 
-// 2. Manifest valid & lengkap
 const manifestPath = mustExist('manifest.webmanifest');
 if (manifestPath) {
   let manifest;
@@ -51,41 +52,59 @@ if (manifestPath) {
     check(false, 'manifest.webmanifest ter-parse sebagai JSON', String(e));
   }
   if (manifest) {
-    check(typeof manifest.name === 'string' && manifest.name.length > 0, 'manifest.name terisi', manifest.name);
-    check(typeof manifest.short_name === 'string' && manifest.short_name.length > 0, 'manifest.short_name terisi', manifest.short_name);
+    check(manifest.name === 'Coloverate', 'manifest.name = Coloverate', manifest.name);
+    check(manifest.short_name === 'Coloverate', 'manifest.short_name = Coloverate', manifest.short_name);
     check(manifest.display === 'standalone', 'manifest.display = standalone', manifest.display);
     check(manifest.start_url === '/', 'manifest.start_url = /', manifest.start_url);
     const sizes = (manifest.icons || []).map((i) => i.sizes);
     check(sizes.includes('192x192'), 'manifest punya ikon 192x192', sizes.join(', '));
-    check(sizes.includes('512x512'), 'manifest punya ikon 512x512', sizes.join(', '));
+    check(sizes.includes('512x512'), 'manifest.punya ikon 512x512', sizes.join(', '));
     check((manifest.icons || []).some((i) => (i.purpose || '').includes('maskable')), 'manifest punya ikon maskable');
   }
 }
 
-// 3. Service worker generateSW + precache
 const swPath = mustExist('sw.js');
 if (swPath) {
   const sw = readFileSync(swPath, 'utf8');
   check(sw.includes('precacheAndRoute'), 'sw.js memakai precacheAndRoute (Workbox)');
   const precacheCount = (sw.match(/revision:/g) || []).length;
   check(precacheCount >= 10, 'sw.js membawa precache yang substansial', `${precacheCount} entri revision`);
-  check(sw.includes('registerRoute') || sw.includes('precacheAndRoute'), 'sw.js punya routing/caching');
+  check(sw.includes('index.html'), 'sw.js menyertakan navigateFallback index.html');
 }
-// 4. registerSW + runtime Workbox + ikon (nama file workbox membawa
-// hash build, jadi dicek longgar lewat readdir)
+
 mustExist('registerSW.js');
-const workboxFiles = readdirSync(dist).filter((f) => f.startsWith('workbox-') && f.endsWith('.js'));
-check(workboxFiles.length === 1, 'tepat 1 file workbox-* di dist/', workboxFiles.join(', '));
+mustExist('_headers');
+mustExist('_redirects');
+mustExist('brand/logo.svg');
 mustExist('icons/icon-192.png');
 mustExist('icons/icon-512.png');
 mustExist('icons/apple-touch-icon.png');
+mustExist('og-image.png');
 
-// 5. Aset font self-hosted ikut ter-bundle (offline penuh)
-const assets = existsSync(join(dist, 'assets')) ? readdirSync(join(dist, 'assets')) : [];
-check(assets.some((f) => f.endsWith('.woff2')), 'font woff2 self-hosted ada di dist/assets');
+const workboxFiles = readdirSync(dist).filter((f) => f.startsWith('workbox-') && f.endsWith('.js'));
+check(workboxFiles.length === 1, 'tepat 1 file workbox-* di dist/', workboxFiles.join(', '));
+
+const allDistFiles = walkFiles(dist);
+const woffFiles = allDistFiles.filter((f) => f.endsWith('.woff2'));
+check(woffFiles.length >= 2, 'font woff2 self-hosted tersedia di dist/', `${woffFiles.length} berkas`);
+
+// Scan dist text files for forbidden legacy brand or external font strings
+const forbidden = ['openwedding', 'video-guess-book', 'fonts.googleapis.com', 'fonts.gstatic.com'];
+const textExts = ['.html', '.js', '.css', '.webmanifest', '.txt', '.xml'];
+const leaks = [];
+for (const file of allDistFiles) {
+  if (!textExts.some((ext) => file.endsWith(ext))) continue;
+  const content = readFileSync(file, 'utf8').toLowerCase();
+  for (const term of forbidden) {
+    if (content.includes(term)) {
+      leaks.push(`${file.replace(dist + '/', '')} -> "${term}"`);
+    }
+  }
+}
+check(leaks.length === 0, 'nihil sisa OpenWedding atau Google Fonts di dist/', leaks.join('; '));
 
 if (failures > 0) {
   console.log(`\nPWA audit GAGAL: ${failures} pemeriksaan tidak lolos.`);
   process.exit(1);
 }
-console.log('\nPWA audit OK: manifest + service worker + ikon lengkap.');
+console.log('\nPWA audit OK: Coloverate siap 100% offline.');

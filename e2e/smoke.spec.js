@@ -1,144 +1,235 @@
-// Smoke test end-to-end OpenWedding di atas build production (vite preview).
-// Kamera/mik palsu dari playwright.config.js — tanpa perangkat keras.
-//
-// Alur yang diuji:
-//   1. Layar sambutan tampil (nama mempelai default + tombol mulai).
-//   2. Landing #landing: navbar + tautan GitHub + hero + fitur + footer;
-//      tombol "Buka Kiosk" kembali ke kiosk.
-//   3. Alur tamu penuh: nama -> hitung mundur -> rekam (kamera palsu) ->
-//      stop -> pratinjau -> simpan ke IndexedDB -> terima kasih.
-//   4. PIN salah ditolak; PIN benar (1234) membuka EO Control Center.
+import { readFileSync } from 'node:fs';
 import { test, expect } from '@playwright/test';
+import JSZip from 'jszip';
 
-test.beforeEach(async ({ page }) => {
+const EXTERNAL_ALLOWLIST = /^https?:\/\/(127\.0\.0\.1|localhost)(:\d+)?(\/|$)/;
+
+async function attachExternalGuard(page) {
+  const externalUrls = [];
+  await page.route('**/*', (route) => {
+    const url = route.request().url();
+    if (
+      url.startsWith('blob:') ||
+      url.startsWith('data:') ||
+      EXTERNAL_ALLOWLIST.test(url)
+    ) {
+      return route.continue();
+    }
+    externalUrls.push(url);
+    return route.abort();
+  });
+  return externalUrls;
+}
+
+test('landing, zero external requests, zero OpenWedding, and sterile /booth', async ({ page }) => {
+  const externalUrls = await attachExternalGuard(page);
+
+  await page.setViewportSize({ width: 1280, height: 800 });
   await page.goto('/');
-  await expect(page.getByRole('button', { name: 'Sentuh untuk Mulai' })).toBeVisible();
+
+  await expect(page.getByRole('button', { name: 'Buka Booth Tamu' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Masuk Studio Operator' })).toBeVisible();
+
+  const bodyText = await page.locator('body').innerText();
+  expect(bodyText.toLowerCase()).not.toContain('openwedding');
+  expect(bodyText.toLowerCase()).not.toContain('video-guess-book');
+
+  // Verify /booth is completely sterile (zero studio/admin shortcuts)
+  await page.getByRole('button', { name: 'Buka Booth Tamu' }).click();
+  await expect(page).toHaveURL(/\/booth$/);
+  await expect(page.getByRole('button', { name: 'Mulai Rekam Ucapan' })).toBeVisible();
+
+  const forbiddenShortcuts = await page.evaluate(() => {
+    const links = Array.from(document.querySelectorAll('a, button'));
+    return links
+      .map((el) => `${el.getAttribute('href') || ''} ${el.textContent || ''} ${el.getAttribute('title') || ''}`.toLowerCase())
+      .filter((txt) => txt.includes('studio') || txt.includes('admin') || txt.includes('operator') || txt.includes('pengaturan'));
+  });
+  expect(forbiddenShortcuts).toEqual([]);
+  expect(externalUrls).toEqual([]);
 });
 
-test('landing #landing: navbar + GitHub + hero + fitur + footer', async ({ page }) => {
-  await page.goto('/#landing');
-  await expect(page.getByRole('link', { name: 'Lihat kode sumber di GitHub' })).toBeVisible();
-  await expect(page.getByRole('link', { name: 'Lihat kode sumber di GitHub' })).toHaveAttribute(
-    'href',
-    'https://github.com/dezzorigin/video-guess-book',
-  );
-  await expect(page.getByText('Ucapan pernikahan, direkam langsung di lokasi.')).toBeVisible();
-  await expect(page.getByRole('heading', { name: 'Offline-first' })).toBeVisible();
-  await expect(page.getByRole('heading', { name: 'Export ZIP' })).toBeVisible();
-  await expect(page.getByText('Cara kerja — 4 langkah tamu')).toBeVisible();
-  await expect(page.getByText('Lisensi MIT — dibuat oleh dezzorigin')).toBeVisible();
+test('iPad offline PWA guest flow: identity (name + origin) -> auto-save -> retake safety', async ({ context, page }) => {
+  const externalUrls = await attachExternalGuard(page);
+  await page.setViewportSize({ width: 1024, height: 768 });
 
-  await page.getByRole('button', { name: 'Buka Kiosk' }).first().click();
-  await expect(page.getByRole('button', { name: 'Sentuh untuk Mulai' })).toBeVisible();
-});
+  // 1. Load & wait until Service Worker controls the page, then go offline
+  await page.goto('/');
+  await page.evaluate(async () => {
+    if (!('serviceWorker' in navigator)) return;
+    await navigator.serviceWorker.ready;
+  });
+  await page.reload();
+  await page.waitForFunction(() => Boolean(navigator.serviceWorker?.controller));
 
-test('alur tamu penuh: nama -> rekam -> pratinjau -> simpan -> terima kasih', async ({ page }) => {
-  // 1. Sambutan -> nama tamu
-  await page.getByRole('button', { name: 'Sentuh untuk Mulai' }).click();
-  await expect(page.getByLabel('Nama tamu')).toBeVisible();
-  await page.getByLabel('Nama tamu').fill('Tamu Uji');
-  await page.getByRole('button', { name: 'Lanjutkan' }).click();
+  await context.setOffline(true);
 
-  // 2. Hitung mundur 3 detik -> layar rekam otomatis
-  await expect(page.getByText('Siapkan senyum terbaikmu')).toBeVisible();
-  await expect(page.locator('#screen-recording')).toBeVisible({ timeout: 10_000 });
-  await expect(page.locator('#webcam-preview')).toBeVisible();
-  await expect(page.getByText('REC')).toBeVisible();
+  // 2. Navigate to /booth while offline
+  await page.goto('/booth');
+  await expect(page.getByRole('button', { name: 'Mulai Rekam Ucapan' })).toBeVisible();
+  await page.getByRole('button', { name: 'Mulai Rekam Ucapan' }).click();
 
-  // 3. Rekam ~3 detik (tombol stop aktif setelah 2 detik), lalu stop
-  await page.waitForTimeout(3_000);
-  await page.getByRole('button', { name: 'Selesai & Simpan Video' }).click();
+  // 3. Fill guest Name + Origin
+  await page.getByLabel('Nama Lengkap').fill('Budi Santoso');
+  await page.getByLabel('Asal / Alamat / Instansi').fill('Bandung - PT Maju');
+  await page.getByRole('button', { name: 'Lanjut ke Kamera' }).click();
 
-  // 4. Pratinjau -> simpan ke IndexedDB -> terima kasih
-  await expect(page.getByText('Tinjau rekaman Anda')).toBeVisible({ timeout: 10_000 });
-  await expect(page.locator('#recorded-preview')).toBeVisible();
-  await page.getByRole('button', { name: 'Simpan Ucapan' }).click();
-  await expect(page.getByText('Terima kasih!')).toBeVisible({ timeout: 10_000 });
+  // 4. Countdown -> Recording -> Stop -> Auto-Save directly to ColoverateDB
+  await expect(page.locator('#screen-recording')).toBeVisible({ timeout: 12_000 });
+  await page.waitForTimeout(2200);
+  await page.getByRole('button', { name: 'Selesai Rekam' }).click();
 
-  // 5. Video benar-benar tersimpan di IndexedDB (bukan cuma pindah layar)
-  const saved = await page.evaluate(
+  await expect(page.getByText('Ucapan Tersimpan Aman!')).toBeVisible({ timeout: 12_000 });
+
+  const firstSaved = await page.evaluate(
     () =>
       new Promise((resolve) => {
-        const req = indexedDB.open('OpenWeddingDB', 2);
+        const req = indexedDB.open('ColoverateDB', 1);
         req.onsuccess = () => {
-          const tx = req.result.transaction('videos', 'readonly');
-          const getAll = tx.objectStore('videos').getAll();
+          const tx = req.result.transaction('recordings', 'readonly');
+          const getAll = tx.objectStore('recordings').getAll();
           getAll.onsuccess = () =>
-            resolve((getAll.result || []).map((v) => ({ guest: v.guestName, sizeMB: v.sizeMB })));
+            resolve(
+              (getAll.result || []).map((r) => ({
+                id: r.id,
+                guestName: r.guestName,
+                guestOrigin: r.guestOrigin,
+                filename: r.filename,
+                sizeBytes: r.sizeBytes,
+              })),
+            );
           getAll.onerror = () => resolve([]);
         };
         req.onerror = () => resolve([]);
       }),
   );
-  expect(saved.length).toBeGreaterThanOrEqual(1);
-  expect(saved[0].guest).toBe('Tamu Uji');
+
+  expect(firstSaved).toHaveLength(1);
+  expect(firstSaved[0].guestName).toBe('Budi Santoso');
+  expect(firstSaved[0].guestOrigin).toBe('Bandung - PT Maju');
+  expect(firstSaved[0].filename).toMatch(/^Coloverate_Budi_Santoso_\d{4}-\d{2}-\d{2}_\d{2}-\d{2}-\d{2}\.(mp4|webm)$/);
+  expect(firstSaved[0].sizeBytes).toBeGreaterThan(0);
+
+  // 5. Retake preserves identity and replaces previous recording only after new save succeeds
+  await page.getByRole('button', { name: 'Rekam Ulang' }).click();
+  await expect(page.locator('#screen-recording')).toBeVisible({ timeout: 12_000 });
+  await page.waitForTimeout(2000);
+  await page.getByRole('button', { name: 'Selesai Rekam' }).click();
+  await expect(page.getByText('Ucapan Tersimpan Aman!')).toBeVisible({ timeout: 12_000 });
+
+  const afterRetake = await page.evaluate(
+    () =>
+      new Promise((resolve) => {
+        const req = indexedDB.open('ColoverateDB', 1);
+        req.onsuccess = () => {
+          const tx = req.result.transaction('recordings', 'readonly');
+          const getAll = tx.objectStore('recordings').getAll();
+          getAll.onsuccess = () =>
+            resolve((getAll.result || []).map((r) => ({ id: r.id, guestName: r.guestName })));
+          getAll.onerror = () => resolve([]);
+        };
+      }),
+  );
+
+  expect(afterRetake).toHaveLength(1);
+  expect(afterRetake[0].guestName).toBe('Budi Santoso');
+  expect(afterRetake[0].id).not.toBe(firstSaved[0].id);
+
+  await context.setOffline(false);
+  expect(externalUrls).toEqual([]);
 });
 
-test('tamu bisa lewati nama (anonim)', async ({ page }) => {
-  await page.getByRole('button', { name: 'Sentuh untuk Mulai' }).click();
-  await page.getByRole('button', { name: 'Lewati' }).click();
-  await expect(page.getByText('Siapkan senyum terbaikmu')).toBeVisible();
-});
+test('studio PIN, export ZIP inspection, PIN change, couple thank-you video & portrait mode on iPad', async ({ page }) => {
+  await page.setViewportSize({ width: 1024, height: 768 });
 
-test('PIN operator: salah ditolak, benar membuka dashboard', async ({ page }) => {
-  // Buka modal PIN lewat tombol gerigi di topbar kiosk
-  await page.getByRole('button', { name: 'Buka Pengaturan Operator' }).click();
-  await expect(page.getByText('Akses Operator')).toBeVisible();
+  // Seed one recording via /booth
+  await page.goto('/booth');
+  await page.getByRole('button', { name: 'Mulai Rekam Ucapan' }).click();
+  await page.getByLabel('Nama Lengkap').fill('Sari Wulandari');
+  await page.getByLabel('Asal / Alamat / Instansi').fill('Jakarta Selatan');
+  await page.getByRole('button', { name: 'Lanjut ke Kamera' }).click();
+  await expect(page.locator('#screen-recording')).toBeVisible({ timeout: 12_000 });
+  await page.waitForTimeout(2000);
+  await page.getByRole('button', { name: 'Selesai Rekam' }).click();
+  await expect(page.getByText('Ucapan Tersimpan Aman!')).toBeVisible({ timeout: 12_000 });
 
-  await page.getByPlaceholder('PIN').fill('0000');
-  await page.getByRole('button', { name: 'Masuk' }).click();
-  await expect(page.getByText('PIN salah. Coba lagi.')).toBeVisible();
+  // Open /studio
+  await page.goto('/studio');
+  await expect(page.getByText('Masuk Studio Pengantin')).toBeVisible();
 
-  await page.getByPlaceholder('PIN').fill('1234');
-  await page.getByRole('button', { name: 'Masuk' }).click();
-  // "EO Control Center" hanya disebut di teks modal PIN — dashboard sendiri
-  // dikenali dari tab Galeri + kartu Rekaman Terbaru.
-  await expect(page.getByText('Rekaman Terbaru')).toBeVisible({ timeout: 10_000 });
-  await expect(page.getByRole('tab', { name: 'Galeri' })).toBeVisible();
-});
+  await page.getByLabel('PIN Studio').fill('0000');
+  await page.getByRole('button', { name: 'Masuk Studio' }).click();
+  await expect(page.getByText('PIN salah. Silakan coba lagi.')).toBeVisible();
 
-test('ganti PIN operator: PIN lama mati, PIN baru berlaku', async ({ page }) => {
-  // Masuk dashboard dengan PIN default
-  await page.getByRole('button', { name: 'Buka Pengaturan Operator' }).click();
-  await page.getByPlaceholder('PIN').fill('1234');
-  await page.getByRole('button', { name: 'Masuk' }).click();
-  await expect(page.getByText('Rekaman Terbaru')).toBeVisible({ timeout: 10_000 });
+  await page.getByLabel('PIN Studio').fill('1234');
+  await page.getByRole('button', { name: 'Masuk Studio' }).click();
+  await expect(page.getByText('Total Video Tamu')).toBeVisible();
+  await expect(page.getByText('Sari Wulandari')).toBeVisible();
+  await expect(page.getByText('Jakarta Selatan')).toBeVisible();
 
-  // Ganti PIN di kartu Keamanan (tab Overview)
-  await expect(page.getByText('Keamanan — Ganti PIN Operator')).toBeVisible();
+  // Verify ZIP export contents & clean naming
+  const downloadPromise = page.waitForEvent('download');
+  await page.getByRole('button', { name: 'Export ZIP Lengkap' }).click();
+  const download = await downloadPromise;
+  expect(download.suggestedFilename()).toMatch(/^Coloverate_Rekap_/);
+
+  const zipPath = await download.path();
+  const zip = await JSZip.loadAsync(readFileSync(zipPath));
+  const files = Object.keys(zip.files);
+  expect(files).toContain('00_Rekap_Tamu_Coloverate.csv');
+  expect(files).toContain('00_Rekap_Tamu_Coloverate.txt');
+  expect(files).toContain('00_Coloverate_Remotion_Manifest.json');
+  const videoEntry = files.find((f) => f.startsWith('Videos/Coloverate_Sari_Wulandari_'));
+  expect(videoEntry).toBeTruthy();
+
+  const csvText = await zip.file('00_Rekap_Tamu_Coloverate.csv').async('string');
+  const txtText = await zip.file('00_Rekap_Tamu_Coloverate.txt').async('string');
+  const remotionJson = JSON.parse(await zip.file('00_Coloverate_Remotion_Manifest.json').async('string'));
+  expect(csvText).toContain('Sari Wulandari');
+  expect(csvText).toContain('Jakarta Selatan');
+  expect(csvText.toLowerCase()).not.toContain('openwedding');
+  expect(txtText.toLowerCase()).not.toContain('openwedding');
+  expect(remotionJson.brand).toBe('Coloverate');
+  expect(remotionJson.clips).toHaveLength(1);
+  expect(remotionJson.clips[0].guestOrigin).toBe('Jakarta Selatan');
+
+  // Setup tab: switch layout to portrait-focus & upload couple thank-you video
+  await page.getByRole('tab', { name: 'Booth & Tema' }).click();
+  await page.getByRole('radio', { name: /Portrait Focus/i }).click();
+  await page.getByRole('button', { name: 'Simpan Pengaturan Booth' }).click();
+
+  const fileInput = page.locator('input[type="file"][accept*="video"]');
+  await fileInput.setInputFiles({
+    name: 'terimakasih-pengantin.mp4',
+    mimeType: 'video/mp4',
+    buffer: Buffer.from('fake-mp4-content-for-e2e'),
+  });
+  await expect(page.getByText('terimakasih-pengantin.mp4')).toBeVisible();
+
+  // Change PIN in Devices tab
+  await page.getByRole('tab', { name: 'Perangkat & Sistem' }).click();
   await page.getByLabel('PIN baru', { exact: true }).fill('5678');
   await page.getByLabel('Konfirmasi PIN baru', { exact: true }).fill('5678');
   await page.getByRole('button', { name: 'Simpan PIN Baru' }).click();
-  await expect(page.locator('#operator-dashboard-modal').getByText('PIN operator berhasil diganti.')).toBeVisible();
+  await expect(page.getByText('PIN Studio berhasil diganti.')).toBeVisible();
 
-  // Tutup dashboard, buka lagi: PIN lama ditolak, PIN baru diterima
-  await page.getByRole('button', { name: 'Tutup Dashboard' }).click().catch(() => {});
-  await page.keyboard.press('Escape').catch(() => {});
-  await page.getByRole('button', { name: 'Buka Pengaturan Operator' }).click();
-  await page.getByPlaceholder('PIN').fill('1234');
-  await page.getByRole('button', { name: 'Masuk' }).click();
-  await expect(page.getByText('PIN salah. Coba lagi.')).toBeVisible();
-  await page.getByPlaceholder('PIN').fill('5678');
-  await page.getByRole('button', { name: 'Masuk' }).click();
-  await expect(page.getByText('Rekaman Terbaru')).toBeVisible({ timeout: 10_000 });
-});
+  // Lock & verify old PIN rejected, new PIN accepted
+  await page.getByRole('button', { name: 'Kunci Studio' }).click();
+  await page.getByLabel('PIN Studio').fill('1234');
+  await page.getByRole('button', { name: 'Masuk Studio' }).click();
+  await expect(page.getByText('PIN salah. Silakan coba lagi.')).toBeVisible();
 
-test('PWA: manifest tersaji + service worker terdaftar', async ({ page }) => {
-  const manifest = await page.request.get('/manifest.webmanifest');
-  expect(manifest.ok()).toBeTruthy();
-  const body = await manifest.json();
-  expect(body.name).toBe('OpenWedding');
-  expect(body.display).toBe('standalone');
+  // iPad Portrait viewport: test booth in portrait-focus + couple thank-you video playback
+  await page.setViewportSize({ width: 820, height: 1180 });
+  await page.goto('/booth');
+  await expect(page.locator('.clv-booth')).toHaveAttribute('data-layout', 'portrait-focus');
+  await page.getByRole('button', { name: 'Mulai Rekam Ucapan' }).click();
+  await page.getByRole('button', { name: 'Lewati' }).click();
+  await expect(page.locator('#screen-recording')).toBeVisible({ timeout: 12_000 });
+  await page.waitForTimeout(2000);
+  await page.getByRole('button', { name: 'Selesai Rekam' }).click();
 
-  const swScope = await page.evaluate(async () => {
-    if (!('serviceWorker' in navigator)) return 'no-sw-api';
-    const deadline = Date.now() + 10_000;
-    while (Date.now() < deadline) {
-      const reg = await navigator.serviceWorker.getRegistration();
-      if (reg) return reg.scope;
-      await new Promise((r) => setTimeout(r, 250));
-    }
-    return 'none';
-  });
-  expect(swScope).not.toBe('none');
+  await expect(page.getByRole('button', { name: 'Putar Pesan dari Pengantin' })).toBeVisible({ timeout: 12_000 });
+  await page.getByRole('button', { name: 'Putar Pesan dari Pengantin' }).click();
+  await expect(page.locator('#couple-thankyou-video')).toHaveAttribute('src', /^blob:/);
 });

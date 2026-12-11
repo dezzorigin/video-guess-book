@@ -1,0 +1,9 @@
+name = "coloverate"
+compatibility_date = "2026-01-15"
+pages_build_output_dir = "dist"
+
+[[d1_databases]]
+binding = "DB"
+database_name = "coloverate-db"
+database_id = "c8a50233-6a00-457a-942c-f36dcf7ebc49"
+migrations_dir = "migrations"

@@ -1,12 +1,12 @@
+import { existsSync } from 'node:fs';
 import { defineConfig, devices } from '@playwright/test';
 
-// Kamera/mik palsu: Chromium menyediakan fake video (pola hijau bergerak)
-// + fake audio, dan --use-fake-ui-for-media-stream mengklik izin media
-// secara otomatis — alur rekam bisa diuji end-to-end tanpa perangkat.
 const FAKE_MEDIA_ARGS = [
   '--use-fake-device-for-media-stream',
   '--use-fake-ui-for-media-stream',
 ];
+
+const useSystemChrome = !process.env.CI && existsSync('/usr/bin/google-chrome');
 
 export default defineConfig({
   testDir: './e2e',
@@ -16,7 +16,10 @@ export default defineConfig({
   use: {
     baseURL: 'http://127.0.0.1:4173',
     trace: 'retain-on-failure',
-    launchOptions: { args: FAKE_MEDIA_ARGS },
+    launchOptions: {
+      args: FAKE_MEDIA_ARGS,
+      ...(useSystemChrome ? { executablePath: '/usr/bin/google-chrome' } : {}),
+    },
   },
   projects: [
     {
