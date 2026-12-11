@@ -1151,6 +1151,56 @@
   animation: bv-pulse 1.3s ease-in-out infinite;
 }
 
+.bv-phone-ring-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 5px 12px;
+  border-radius: 999px;
+  background: rgba(246, 184, 204, 0.18);
+  border: 1px solid rgba(246, 184, 204, 0.45);
+  color: #f6b8cc;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+}
+
+.bv-phone-avatar-ring.is-ringing {
+  animation: bv-ring-ripple 1.6s ease-out infinite;
+}
+
+@keyframes bv-ring-ripple {
+  0% {
+    box-shadow: 0 0 0 0 rgba(246, 184, 204, 0.48), 0 0 0 12px rgba(246, 184, 204, 0.14);
+  }
+  70% {
+    box-shadow: 0 0 0 20px rgba(246, 184, 204, 0), 0 0 0 38px rgba(246, 184, 204, 0);
+  }
+  100% {
+    box-shadow: 0 0 0 0 rgba(246, 184, 204, 0), 0 0 0 12px rgba(246, 184, 204, 0);
+  }
+}
+
+.bv-phone-ring-status {
+  margin: 4px 0 0;
+  font-size: 17px;
+  font-weight: 600;
+  color: rgba(255, 255, 255, 0.88);
+  letter-spacing: 0.01em;
+}
+
+.bv-phone-cancel {
+  width: 100%;
+  min-height: 52px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.24);
+  background: rgba(255, 255, 255, 0.08);
+  color: #f8fafc;
+  font-size: 15px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
 .bv-phone-center {
   display: flex;
   flex-direction: column;

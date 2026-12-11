@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { CheckCircle2, Mic, Phone, PhoneOff, WifiOff } from 'lucide-react';
+import { CheckCircle2, Mic, Phone, PhoneCall, PhoneOff, WifiOff } from 'lucide-react';
 import { getCallSessionId } from '../../app/router.js';
 import { BRAND } from '../../config/brand.js';
 import {
@@ -14,9 +14,92 @@ function formatCallTime(sec) {
   return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
 }
 
+/**
+ * Subtle local Web Audio ring-back tone (zero external audio files).
+ */
+function createRingbackPlayer() {
+  const AudioCtx = window.AudioContext || window.webkitAudioContext;
+  if (!AudioCtx) return { stop() {}, playConnected() {} };
+
+  let ctx = null;
+  let timer = null;
+
+  const ensureCtx = () => {
+    if (!ctx) ctx = new AudioCtx();
+    if (ctx.state === 'suspended') ctx.resume().catch(() => {});
+    return ctx;
+  };
+
+  const beep = () => {
+    try {
+      const c = ensureCtx();
+      const now = c.currentTime;
+      const gain = c.createGain();
+      gain.gain.setValueAtTime(0.0001, now);
+      gain.gain.exponentialRampToValueAtTime(0.045, now + 0.04);
+      gain.gain.setValueAtTime(0.045, now + 0.55);
+      gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.65);
+      gain.connect(c.destination);
+
+      const osc1 = c.createOscillator();
+      const osc2 = c.createOscillator();
+      osc1.frequency.value = 440;
+      osc2.frequency.value = 480;
+      osc1.connect(gain);
+      osc2.connect(gain);
+      osc1.start(now);
+      osc2.start(now);
+      osc1.stop(now + 0.68);
+      osc2.stop(now + 0.68);
+    } catch {
+      // Ignore Web Audio restriction
+    }
+  };
+
+  beep();
+  timer = window.setInterval(beep, 1800);
+
+  return {
+    stop() {
+      if (timer) {
+        clearInterval(timer);
+        timer = null;
+      }
+    },
+    playConnected() {
+      this.stop();
+      try {
+        const c = ensureCtx();
+        const now = c.currentTime;
+        const gain = c.createGain();
+        gain.gain.setValueAtTime(0.0001, now);
+        gain.gain.exponentialRampToValueAtTime(0.06, now + 0.02);
+        gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.24);
+        gain.connect(c.destination);
+
+        const osc = c.createOscillator();
+        osc.type = 'sine';
+        osc.frequency.setValueAtTime(587.33, now);
+        osc.frequency.setValueAtTime(880, now + 0.09);
+        osc.connect(gain);
+        osc.start(now);
+        osc.stop(now + 0.26);
+      } catch {
+        // Ignore
+      }
+    },
+    close() {
+      this.stop();
+      try {
+        ctx?.close?.();
+      } catch {}
+    },
+  };
+}
+
 export function PhoneCallPage() {
   const sessionId = getCallSessionId();
-  const [phase, setPhase] = useState('loading'); // loading | ready | calling | done | missing
+  const [phase, setPhase] = useState('loading'); // loading | ready | ringing | calling | done | missing
   const [session, setSession] = useState(null);
   const [guestName, setGuestName] = useState('');
   const [guestOrigin, setGuestOrigin] = useState('');
@@ -25,6 +108,7 @@ export function PhoneCallPage() {
   const [submitting, setSubmitting] = useState(false);
 
   const rtcRef = useRef(null);
+  const ringRef = useRef(null);
 
   // Connect to D1 session on mount & wake up iPad immediately
   useEffect(() => {
@@ -52,12 +136,13 @@ export function PhoneCallPage() {
     return () => {
       active = false;
       rtcRef.current?.close?.();
+      ringRef.current?.close?.();
     };
   }, [sessionId]);
 
-  // Poll session while in calling phase to exchange WebRTC answer/ICE & detect iPad completion
+  // Poll session during BOTH 'ringing' (masks iPad 3-2-1 + WebRTC handshake) and 'calling'
   useEffect(() => {
-    if (phase !== 'calling' || !sessionId) return undefined;
+    if ((phase !== 'ringing' && phase !== 'calling') || !sessionId) return undefined;
     let cancelled = false;
     const startedAt = Date.now();
 
@@ -76,25 +161,33 @@ export function PhoneCallPage() {
 
       if (latest.audioMode === 'phone-webrtc') {
         setAudioStatus('phone-webrtc');
-      } else if (Date.now() - startedAt > 3500 && audioStatus === 'connecting') {
+      } else if (Date.now() - startedAt > 4500 && audioStatus === 'connecting') {
         setAudioStatus('ipad-fallback');
       }
 
+      // Transition from Ringing -> Active Call the exact moment iPad starts recording ('live')
+      if (phase === 'ringing' && (latest.state === 'live' || Date.now() - startedAt > 6500)) {
+        ringRef.current?.playConnected?.();
+        setCallSeconds(0);
+        setPhase('calling');
+      }
+
       if (latest.state === 'done') {
+        ringRef.current?.close?.();
         rtcRef.current?.close?.();
         rtcRef.current = null;
         setPhase('done');
       }
     };
 
-    const id = window.setInterval(poll, 450);
+    const id = window.setInterval(poll, 350);
     return () => {
       cancelled = true;
       window.clearInterval(id);
     };
   }, [phase, sessionId, audioStatus]);
 
-  // Call duration timer
+  // Call duration timer (runs ONLY once iPad is live!)
   useEffect(() => {
     if (phase !== 'calling') return undefined;
     const id = window.setInterval(() => setCallSeconds((s) => s + 1), 1000);
@@ -106,7 +199,11 @@ export function PhoneCallPage() {
     if (submitting || guestName.trim().length < 2) return;
     setSubmitting(true);
 
-    // Try capturing guest phone microphone & sending WebRTC offer (gracefully falls back if denied/HTTP)
+    // Start soft ringing tone immediately on tap to mask WebRTC connect + iPad 3-2-1 countdown
+    ringRef.current?.close?.();
+    ringRef.current = createRingbackPlayer();
+    setPhase('ringing');
+
     const peer = await startPhoneAudioOffer(sessionId);
     if (peer) {
       rtcRef.current = peer;
@@ -119,17 +216,16 @@ export function PhoneCallPage() {
       guestName: guestName.trim(),
       guestOrigin: guestOrigin.trim(),
       phoneConnected: true,
-      state: 'recording',
+      state: 'ringing',
     });
 
-    setCallSeconds(0);
     setSubmitting(false);
-    setPhase('calling');
   };
 
   const handleHangupAndSend = async () => {
     if (submitting) return;
     setSubmitting(true);
+    ringRef.current?.close?.();
     await patchBoothSession(sessionId, { state: 'stopping' });
     const peerToClose = rtcRef.current;
     rtcRef.current = null;
@@ -161,6 +257,56 @@ export function PhoneCallPage() {
           <p className="bv-call-muted">
             Pindai ulang kode QR terbaru di layar iPad, atau rekam langsung melalui layar iPad.
           </p>
+        </div>
+      </div>
+    );
+  }
+
+  if (phase === 'ringing') {
+    return (
+      <div className="bv-phone-active bv-phone-ringing">
+        <div className="bv-phone-top">
+          <img src={BRAND.defaultWordmarkLightUrl} alt={BRAND.name} className="bv-brand-light" />
+          <span className="bv-phone-ring-pill">
+            <PhoneCall size={13} />
+            <span>MENGHUBUNGKAN</span>
+          </span>
+        </div>
+
+        <div className="bv-phone-center">
+          <div className="bv-phone-avatar-ring is-ringing">
+            <img
+              src="/landing-assets/friends.webp"
+              alt={session?.eventTitle || 'Mempelai'}
+              className="bv-phone-avatar"
+            />
+          </div>
+          <h1>{session?.eventTitle || 'Hari Bahagia'}</h1>
+          <p className="bv-phone-guest">{guestName}</p>
+          <p className="bv-phone-ring-status">Memanggil layar iPad...</p>
+          <div className="bv-phone-audio-status">
+            <Mic size={16} />
+            <span>
+              {audioStatus === 'phone-webrtc'
+                ? 'Suara HP siap · Bersiap menghadap kamera'
+                : 'Menyiapkan koneksi suara & hitung mundur...'}
+            </span>
+          </div>
+        </div>
+
+        <div className="bv-phone-bottom">
+          <button
+            type="button"
+            className="bv-phone-cancel"
+            onClick={() => {
+              ringRef.current?.close?.();
+              rtcRef.current?.close?.();
+              setPhase('ready');
+            }}
+          >
+            Batalkan
+          </button>
+          <p>Lihat ke arah kamera iPad, rekaman segera dimulai.</p>
         </div>
       </div>
     );

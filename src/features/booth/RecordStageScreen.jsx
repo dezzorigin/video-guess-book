@@ -18,6 +18,7 @@ export function RecordStageScreen({
   frameStyle,
   remoteAudioStream,
   remoteStopToken,
+  onRecordingStarted,
   onSaved,
   onCancel,
 }) {
@@ -211,6 +212,7 @@ export function RecordStageScreen({
     startedAtRef.current = Date.now();
     recorder.start(500);
     setPhase('recording');
+    onRecordingStarted?.();
   };
 
   const stopRecording = () => {

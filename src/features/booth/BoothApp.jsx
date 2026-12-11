@@ -177,9 +177,9 @@ export function BoothApp() {
         }));
       }
 
-      // 3. Phone tapped "Mulai" -> immediately move iPad into INTRO or RECORDING
+      // 3. Phone tapped "Mulai" (state: 'ringing' or 'recording') -> immediately move iPad into INTRO or RECORDING
       if (
-        latest.state === 'recording' &&
+        (latest.state === 'ringing' || latest.state === 'recording') &&
         (stepRef.current === BOOTH_STEPS.WELCOME || stepRef.current === BOOTH_STEPS.SETUP)
       ) {
         const shouldPlayIntro = Boolean(activeEvent?.enableIntroMedia && introVideoUrl);
@@ -333,6 +333,11 @@ export function BoothApp() {
             frameStyle={state.frameStyle}
             remoteAudioStream={remoteAudioStream}
             remoteStopToken={remoteStopToken}
+            onRecordingStarted={() => {
+              if (session?.id && state.mode === 'qr-phone') {
+                patchBoothSession(session.id, { state: 'live' });
+              }
+            }}
             onSaved={handleRecordingSaved}
             onCancel={() => setState((prev) => ({ ...prev, step: BOOTH_STEPS.SETUP }))}
           />
